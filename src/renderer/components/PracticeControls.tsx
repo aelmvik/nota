@@ -283,24 +283,31 @@ export function toggleMetronome() {
 }
 
 /**
- * The detected tempo where the playhead is, rounded to whole BPM so it only
- * changes when the music does. Null for a fixed tempo you set yourself.
+ * The detected tempo where the playhead is, as you hear it at the current
+ * speed, rounded to whole BPM so it only changes when the music does. Null for
+ * a fixed tempo you set yourself.
  */
 function useTempoAtPlayhead(song: Song): number | null {
   const grid = useSongGrid(song)
   const beats = song.tempo ? null : grid?.beats
+  const speed = song.speed
   const [bpm, setBpm] = useState<number | null>(null)
   useEffect(() => {
     if (!beats) return setBpm(null)
     const tick = () => {
       const b = localBpm(beats, player.currentTime)
-      setBpm(b === null ? null : Math.round(b))
+      setBpm(b === null ? null : Math.round(b * speed))
     }
     tick()
     const id = setInterval(tick, 250)
     return () => clearInterval(id)
-  }, [beats])
+  }, [beats, speed])
   return bpm
+}
+
+/** A song-time tempo as you hear it at `speed`: one decimal at full speed, whole BPM otherwise. */
+function heardBpm(bpm: number, speed: number): string {
+  return speed === 1 ? bpm.toFixed(1) : String(Math.round(bpm * speed))
 }
 
 export function MetronomeControl({ song }: { song: Song }) {
@@ -328,10 +335,15 @@ export function MetronomeControl({ song }: { song: Song }) {
       </Button>
       <span
         className="bpm-readout"
-        title={song.tempo ? 'Fixed tempo you set' : `Tempo at the playhead (song average ${bpm ? bpm.toFixed(1) : '—'} BPM)`}
+        title={[
+          song.tempo ? 'Fixed tempo you set' : `Tempo at the playhead (song average ${bpm ? bpm.toFixed(1) : '—'} BPM)`,
+          song.speed !== 1 && bpm ? `shown as you hear it at ${Math.round(song.speed * 100)}% speed` : null
+        ]
+          .filter(Boolean)
+          .join(', ')}
       >
         {nowBpm !== null && detected && !detected.steady && <span className="bpm-now">now</span>}
-        {nowBpm ?? (bpm ? bpm.toFixed(1) : '—')} <span>BPM</span>
+        {nowBpm ?? (bpm ? heardBpm(bpm, song.speed) : '—')} <span>BPM</span>
         {song.analysis.status === 'ready' && !song.tempo && <span className="bpm-meter">{perBar}/4</span>}
       </span>
       <Popover
