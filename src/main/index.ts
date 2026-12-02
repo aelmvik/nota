@@ -309,11 +309,15 @@ async function chooseSongStorage(paths: string[]): Promise<{ copy: boolean } | n
   return { copy }
 }
 
-async function importInto(paths: string[]) {
+/** Import files into the open project (a new one if none is open), at `at` in the playlist or at its end. */
+async function importInto(paths: string[], at?: number) {
   if (!projects.project) await projects.create(defaultProjectName())
   const mode = await chooseSongStorage(paths)
   if (!mode) return null
-  return projects.importFiles(paths, (done, total) => send('songs:importProgress', { done, total }), mode)
+  return projects.importFiles(paths, (done, total) => send('songs:importProgress', { done, total }), {
+    ...mode,
+    at: typeof at === 'number' && Number.isFinite(at) ? at : undefined
+  })
 }
 
 /**
@@ -467,7 +471,7 @@ function registerIpc() {
   })
 
   handle('songs:importDialog', importDialog)
-  handle('songs:importPaths', (paths: string[]) => importInto(paths))
+  handle('songs:importPaths', (paths: string[], at?: number) => importInto(paths, at))
   handle('songs:remove', async (id: string) => {
     const song = requireSong(id)
     // The same rule removeSong uses to move the song to the Trash.

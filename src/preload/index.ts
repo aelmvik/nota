@@ -33,7 +33,7 @@ const api: NotaApi = {
   },
   songs: {
     importDialog: () => invoke('songs:importDialog'),
-    importPaths: (paths) => invoke('songs:importPaths', paths),
+    importPaths: (paths, at) => invoke('songs:importPaths', paths, at),
     export: (id, request) => invoke('songs:export', id, request),
     exportTarget: (folder, name, format) => invoke('songs:exportTarget', folder, name, format),
     exportFolder: (current) => invoke('songs:exportFolder', current),

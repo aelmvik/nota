@@ -28,6 +28,14 @@ describe('playlist operations', () => {
     expect(p.songs.map((s) => s.title)).toEqual(['a', 'b', 'c'])
   })
 
+  it('adds songs at a position in the playlist, clamped to it', () => {
+    const p = withSongs('a', 'b', 'c')
+    expect(P.addSongs(p, [song('x'), song('y')], 1).songs.map((s) => s.title)).toEqual(['a', 'x', 'y', 'b', 'c'])
+    expect(P.addSongs(p, [song('x')], 0).songs.map((s) => s.title)).toEqual(['x', 'a', 'b', 'c'])
+    expect(P.addSongs(p, [song('x')], 99).songs.map((s) => s.title)).toEqual(['a', 'b', 'c', 'x'])
+    expect(P.addSongs(p, [song('b'), song('x')], 0).songs.map((s) => s.title)).toEqual(['x', 'a', 'b', 'c'])
+  })
+
   it('reorders songs and clamps the target index', () => {
     const p = withSongs('a', 'b', 'c', 'd')
     const moved = P.moveSong(p, p.songs[0].id, 2)

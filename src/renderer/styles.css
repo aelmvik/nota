@@ -639,6 +639,7 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 .song.is-selected::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--brand); }
 .song.drop-above { box-shadow: inset 0 2px 0 var(--brand); }
 .song.drop-below { box-shadow: inset 0 -2px 0 var(--brand); }
+.song.is-dragged > * { opacity: 0.4; }
 .song-grip { color: var(--ink-3); cursor: grab; opacity: 0; display: grid; place-items: center; }
 .song:hover .song-grip { opacity: 1; }
 .song-index { font: 600 16px var(--num); color: var(--ink-3); text-align: right; }

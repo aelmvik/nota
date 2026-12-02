@@ -7,7 +7,7 @@ import { cutSelection, Deck, markLoop, setLoop } from './components/Deck'
 import { setSpeed, shiftKey, toggleMetronome } from './components/PracticeControls'
 import { toggleTuner, useTunerSync } from './components/Tuner'
 import { MixerPanel, toggleMonitoring } from './components/Mixer'
-import { Playlist } from './components/Playlist'
+import { Playlist, playlistGap } from './components/Playlist'
 import { Rail, StatusBar } from './components/TopBar'
 import { Icon } from './components/ui'
 import { Welcome } from './components/Welcome'
@@ -139,9 +139,13 @@ function useShortcuts() {
   }, [])
 }
 
-/** Accept audio files dropped anywhere on the window. */
+/**
+ * Accept audio files dropped anywhere on the window. Over the playlist they go
+ * into the gap under the pointer (the playlist draws it); elsewhere at its end.
+ */
 function useFileDrop() {
   const [over, setOver] = useState(false)
+  const [overList, setOverList] = useState(false)
   useEffect(() => {
     let depth = 0
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
@@ -155,13 +159,19 @@ function useFileDrop() {
       depth = Math.max(0, depth - 1)
       if (depth === 0) setOver(false)
     }
-    const overFn = (e: DragEvent) => hasFiles(e) && e.preventDefault()
+    const overFn = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      setOverList(playlistGap(e.clientX, e.clientY) !== null)
+    }
     const drop = async (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
       depth = 0
       setOver(false)
-      await importPaths([...(e.dataTransfer?.files ?? [])].map((f) => window.nota.pathForFile(f)).filter(Boolean))
+      setOverList(false)
+      const paths = [...(e.dataTransfer?.files ?? [])].map((f) => window.nota.pathForFile(f)).filter(Boolean)
+      await importPaths(paths, playlistGap(e.clientX, e.clientY) ?? undefined)
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragleave', leave)
@@ -174,7 +184,8 @@ function useFileDrop() {
       window.removeEventListener('drop', drop)
     }
   }, [])
-  return over
+  // Over the playlist, its drop line says where the files go; the overlay would hide it.
+  return over && !overList
 }
 
 function Toasts() {

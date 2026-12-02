@@ -101,7 +101,8 @@ export interface NotaApi {
   }
   songs: {
     importDialog(): Promise<ImportResult | null>
-    importPaths(paths: string[]): Promise<ImportResult>
+    /** Import files at `at` in the playlist (its end when left out) */
+    importPaths(paths: string[], at?: number): Promise<ImportResult>
     /** The song's transcribed bass notes, or progress while they're being made (also pushed via onNotesState) */
     notes(id: string): Promise<NotesState>
     onNotesState(cb: (e: { hash: string; state: NotesState }) => void): () => void

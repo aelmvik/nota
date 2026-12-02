@@ -252,7 +252,7 @@ export class ProjectService extends EventEmitter {
    * project's Songs folder (as an APFS clone where possible) and the project
    * uses that copy; otherwise it points at the file where it is.
    */
-  async importFiles(paths: string[], onProgress?: (done: number, total: number) => void, opts: { copy?: boolean } = {}): Promise<ImportResult> {
+  async importFiles(paths: string[], onProgress?: (done: number, total: number) => void, opts: { copy?: boolean; at?: number } = {}): Promise<ImportResult> {
     if (!this.project || !this.filePath) throw new P.ProjectError('Create or open a project first')
     const pkg = this.filePath
     const result: ImportResult = { added: [], skipped: [] }
@@ -309,7 +309,7 @@ export class ProjectService extends EventEmitter {
     }
 
     if (songs.length) {
-      this.mutate((p) => P.addSongs(p, songs))
+      this.mutate((p) => P.addSongs(p, songs, opts.at))
       result.added = songs.map((s) => s.id)
       void this.scheduleSeparations()
       void this.scheduleAnalysis()

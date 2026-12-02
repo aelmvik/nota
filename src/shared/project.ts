@@ -107,11 +107,13 @@ export function hasSourceHash(p: Project, hash: string): boolean {
   return p.songs.some((s) => s.source.hash === hash)
 }
 
-export function addSongs(p: Project, songs: Song[]): Project {
+/** Add songs at `at` in the playlist (the end when left out), skipping any already in it. */
+export function addSongs(p: Project, songs: Song[], at?: number): Project {
   const fresh = songs.filter((s) => !hasSourceHash(p, s.source.hash))
   if (fresh.length === 0) return p
+  const index = at === undefined ? p.songs.length : Math.max(0, Math.min(p.songs.length, Math.round(at)))
   return touch(p, {
-    songs: [...p.songs, ...fresh],
+    songs: [...p.songs.slice(0, index), ...fresh, ...p.songs.slice(index)],
     selectedSongId: p.selectedSongId ?? fresh[0].id
   })
 }

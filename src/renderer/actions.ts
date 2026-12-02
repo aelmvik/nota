@@ -13,9 +13,10 @@ export async function importViaDialog() {
   if (res) reportImport(res)
 }
 
-export async function importPaths(paths: string[]) {
+/** Import files, at `at` in the playlist or at its end. */
+export async function importPaths(paths: string[], at?: number) {
   if (!paths.length) return
-  const res = await attempt(() => window.nota.songs.importPaths(paths), 'Import')
+  const res = await attempt(() => window.nota.songs.importPaths(paths, at), 'Import')
   if (res) reportImport(res)
 }
 

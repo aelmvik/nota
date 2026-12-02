@@ -59,16 +59,17 @@ export function StatusChip({ song }: { song: Song }) {
   }
 }
 
-function SongRow({ song, index, selected, onDragStart, onDropAt }: {
+function SongRow({ song, index, selected, dropSide, dragged, onDragStart }: {
   song: Song
   index: number
   selected: boolean
+  /** Where the dragged song would land, if next to this row */
+  dropSide: 'above' | 'below' | null
+  dragged: boolean
   onDragStart: (id: string) => void
-  onDropAt: (index: number) => void
 }) {
   const playing = useStore((s) => s.player.playing && s.player.songId === song.id)
   const wave = useWaveform(song.source.missing && !song.playbackProxy ? null : song.id, 'original', song.source.hash)
-  const [dropSide, setDropSide] = useState<'above' | 'below' | null>(null)
   const [renaming, setRenaming] = useState<'title' | 'artist' | null>(null)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const sep = song.separation
@@ -97,7 +98,7 @@ function SongRow({ song, index, selected, onDragStart, onDropAt }: {
 
   return (
     <div
-      className={`song${selected ? ' is-selected' : ''}${dropSide ? ` drop-${dropSide}` : ''}`}
+      className={`song${selected ? ' is-selected' : ''}${dropSide ? ` drop-${dropSide}` : ''}${dragged ? ' is-dragged' : ''}`}
       onClick={() => !selected && void attempt(() => api.select(song.id))}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('input, textarea')) return
@@ -105,27 +106,13 @@ function SongRow({ song, index, selected, onDragStart, onDropAt }: {
         setMenuAt({ x: e.clientX, y: e.clientY })
         if (!selected) void attempt(() => api.select(song.id))
       }}
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('application/x-nota-song')) return
-        e.preventDefault()
-        const r = e.currentTarget.getBoundingClientRect()
-        setDropSide(e.clientY < r.top + r.height / 2 ? 'above' : 'below')
-      }}
-      onDragLeave={() => setDropSide(null)}
-      onDrop={(e) => {
-        if (!e.dataTransfer.types.includes('application/x-nota-song')) return
-        e.preventDefault()
-        e.stopPropagation()
-        onDropAt(dropSide === 'below' ? index + 1 : index)
-        setDropSide(null)
-      }}
     >
       <span
         className="song-grip"
         draggable
         title="Drag to reorder"
         onDragStart={(e) => {
-          e.dataTransfer.setData('application/x-nota-song', song.id)
+          e.dataTransfer.setData(SONG_DRAG, song.id)
           e.dataTransfer.effectAllowed = 'move'
           const row = (e.currentTarget as HTMLElement).closest('.song')
           if (row) e.dataTransfer.setDragImage(row, 20, 20)
@@ -233,6 +220,173 @@ function formatPitch({ semitones, cents }: Song['pitch']) {
   return [semitones && signed(semitones, 'st'), cents && signed(cents, '¢')].filter(Boolean).join(' ')
 }
 
+const SONG_DRAG = 'application/x-nota-song'
+
+/** How close to the list's top or bottom edge (px) a dragged song starts scrolling it, and how fast at most (px a frame). */
+const SCROLL_ZONE = 56
+const SCROLL_MAX = 18
+
+/** Stands in for a song id while files from outside are dragged over the window. */
+const FILES = '\u0000files'
+
+/** The playlist's rows, while it shows songs */
+let rowsEl: HTMLDivElement | null = null
+
+/** The gap (0 = before the first song, n = after the last) nearest to a pointer height. */
+function gapAt(rows: HTMLElement, clientY: number) {
+  const songs = rows.querySelectorAll<HTMLElement>(':scope > .song')
+  for (let i = 0; i < songs.length; i++) {
+    const r = songs[i].getBoundingClientRect()
+    if (clientY < r.top + r.height / 2) return i
+  }
+  return songs.length
+}
+
+/** The gap a drop at this point lands in, or null when the point isn't over the playlist's rows. */
+export function playlistGap(clientX: number, clientY: number): number | null {
+  if (!rowsEl) return null
+  const r = rowsEl.getBoundingClientRect()
+  if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null
+  return gapAt(rowsEl, clientY)
+}
+
+/**
+ * Dragging a song by its grip, or audio files in from outside: the list shows
+ * the gap they would land in, wherever the pointer is over the list (between
+ * rows, or the space below them for the end), and scrolls while the pointer
+ * is near or past its top or bottom edge. Dropped files are imported by the
+ * window's file drop (App), which asks playlistGap where.
+ */
+function useListDrag(songs: Song[]) {
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [gap, setGap] = useState<number | null>(null)
+  const live = useRef({ songs, y: null as number | null, x: null as number | null })
+  live.current.songs = songs
+
+  // Files dragged over the window, counted in and out like App's file drop does.
+  useEffect(() => {
+    let depth = 0
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const stop = () => {
+      setDragging((d) => (d === FILES ? null : d))
+      setGap(null)
+    }
+    const enter = (e: DragEvent) => {
+      if (hasFiles(e) && depth++ === 0) setDragging(FILES)
+    }
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) stop()
+    }
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth = 0
+      stop()
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!dragging) return
+    const state = live.current
+    /** Where the pointer is against the list: the gap it's over, and how far to scroll (px, + is down). */
+    const measure = () => {
+      const rows = rowsEl
+      const { x, y } = state
+      if (!rows || x === null || y === null) return { gap: null, scroll: 0 }
+      const r = rows.getBoundingClientRect()
+      if (x < r.left || x > r.right) return { gap: null, scroll: 0 }
+      const zone = Math.min(SCROLL_ZONE, r.height / 4)
+      // Faster the deeper into the zone, full speed once past the edge.
+      const step = (depth: number) => Math.max(1, Math.round(SCROLL_MAX * Math.min(1, depth / zone) ** 2))
+      return {
+        gap: y >= r.top && y <= r.bottom ? gapAt(rows, y) : null,
+        scroll: y < r.top + zone ? -step(r.top + zone - y) : y > r.bottom - zone ? step(y - (r.bottom - zone)) : 0
+      }
+    }
+    const track = (e: DragEvent) => {
+      state.x = e.clientX
+      state.y = e.clientY
+      setGap(measure().gap)
+    }
+    // Leaving the window: stop scrolling until the pointer comes back.
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) state.x = state.y = null
+    }
+    const end = () => {
+      setDragging(null)
+      setGap(null)
+    }
+    let frame = requestAnimationFrame(function tick() {
+      const rows = rowsEl
+      const { scroll } = measure()
+      if (rows && scroll) {
+        const was = rows.scrollTop
+        rows.scrollTop += scroll
+        // The rows move under a still pointer, so the gap is worked out again.
+        if (rows.scrollTop !== was) setGap(measure().gap)
+      }
+      frame = requestAnimationFrame(tick)
+    })
+    window.addEventListener('dragover', track, true)
+    window.addEventListener('dragleave', leave, true)
+    window.addEventListener('dragend', end, true)
+    window.addEventListener('drop', end, true)
+    return () => {
+      cancelAnimationFrame(frame)
+      state.x = state.y = null
+      window.removeEventListener('dragover', track, true)
+      window.removeEventListener('dragleave', leave, true)
+      window.removeEventListener('dragend', end, true)
+      window.removeEventListener('drop', end, true)
+    }
+  }, [dragging])
+
+  const from = dragging ? songs.findIndex((s) => s.id === dragging) : -1
+  // Dropping a song right next to where it already is changes nothing, so there's no line for it.
+  const shownGap = gap === null ? null : dragging === FILES ? gap : from >= 0 && gap !== from && gap !== from + 1 ? gap : null
+
+  return {
+    dragging,
+    /** Which side of row `index` shows the drop line, if any */
+    dropSide(index: number): 'above' | 'below' | null {
+      if (shownGap === null) return null
+      if (shownGap === index) return 'above'
+      if (shownGap === songs.length && index === songs.length - 1) return 'below'
+      return null
+    },
+    start: (id: string) => setDragging(id),
+    listProps: {
+      onDragOver(e: React.DragEvent<HTMLDivElement>) {
+        if (!e.dataTransfer.types.includes(SONG_DRAG)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+      },
+      onDrop(e: React.DragEvent<HTMLDivElement>) {
+        if (!e.dataTransfer.types.includes(SONG_DRAG)) return
+        e.preventDefault()
+        const id = e.dataTransfer.getData(SONG_DRAG) || dragging
+        const list = live.current.songs
+        const fromIndex = list.findIndex((s) => s.id === id)
+        setDragging(null)
+        setGap(null)
+        if (!id || fromIndex < 0) return
+        const to = gapAt(e.currentTarget, e.clientY)
+        const target = to > fromIndex ? to - 1 : to
+        if (target !== fromIndex) void attempt(() => window.nota.songs.move(id, target))
+      }
+    }
+  }
+}
+
 async function relink(id: string) {
   const outcome = await attempt(() => window.nota.songs.relink(id), 'Relink failed')
   if (outcome === 'relinked') toast('File relinked', 'success')
@@ -241,10 +395,8 @@ async function relink(id: string) {
 export function Playlist() {
   const project = useStore((s) => s.snapshot!.project!)
   const importing = useStore((s) => s.importing)
-  const [, setDragging] = useState<string | null>(null)
-  const dragId = useState<{ id: string | null }>({ id: null })[0]
-
   const songs = project.songs
+  const drag = useListDrag(songs)
   const ready = songs.filter((s) => s.separation.status === 'ready').length
   const totalSec = songs.reduce((sum, s) => sum + s.durationSec, 0)
 
@@ -293,26 +445,16 @@ export function Playlist() {
         )}
         <div className="spacer" />
       </div>
-      <div className="playlist-rows">
+      <div className="playlist-rows" ref={(el) => void (rowsEl = el)} {...drag.listProps}>
         {songs.map((song, i) => (
           <SongRow
             key={song.id}
             song={song}
             index={i}
             selected={song.id === project.selectedSongId}
-            onDragStart={(id) => {
-              dragId.id = id
-              setDragging(id)
-            }}
-            onDropAt={(to) => {
-              const id = dragId.id
-              dragId.id = null
-              setDragging(null)
-              if (!id) return
-              const from = songs.findIndex((s) => s.id === id)
-              const target = to > from ? to - 1 : to
-              if (target !== from) void attempt(() => window.nota.songs.move(id, target))
-            }}
+            dropSide={drag.dropSide(i)}
+            dragged={drag.dragging === song.id}
+            onDragStart={drag.start}
           />
         ))}
         {/* Files can be dropped anywhere on the window; this says so where there's room. */}
