@@ -30,6 +30,29 @@ function selectedSong(): Song | null {
   return p?.songs.find((x) => x.id === p.selectedSongId) ?? null
 }
 
+/** The song the player has finished loading */
+let readySongId: string | null = null
+/** Where a song's playhead was put while it was still being selected or loaded */
+let pendingSeek: { id: string; time: number } | null = null
+
+/**
+ * Move a song's playhead from its row, selecting it first if needed. Seeks
+ * that arrive while it loads (a drag started on another song) are kept, and
+ * the last one is where it lands.
+ */
+export function seekSong(id: string, time: number) {
+  if (readySongId === id && getState().player.songId === id) {
+    player.seek(time)
+    return
+  }
+  const asked = pendingSeek?.id === id
+  pendingSeek = { id, time }
+  if (asked || getState().snapshot?.project?.selectedSongId === id) return
+  void attempt(() => window.nota.songs.select(id).then(() => true)).then((ok) => {
+    if (!ok && pendingSeek?.id === id) pendingSeek = null
+  })
+}
+
 /** Start playback, with a count-in when enabled and the tempo is known. */
 export async function startPlayback() {
   const s = getState()
@@ -135,14 +158,18 @@ export function usePlaybackSync() {
     if (!song) {
       if (loaded.current) savePosition()
       loaded.current = null
+      readySongId = null
+      pendingSeek = null
       player.unload()
       return
     }
     if (loaded.current === song.id) return
     if (loaded.current) savePosition()
     loaded.current = song.id
+    readySongId = null
+    if (pendingSeek && pendingSeek.id !== song.id) pendingSeek = null
     const mode = effectiveMode(song) ?? 'original'
-    const position = song.position
+    const position = pendingSeek?.time ?? song.position
     void player
       .load(song.id, sources, {
         mode,
@@ -153,6 +180,14 @@ export function usePlaybackSync() {
         duration: song.durationSec
       })
       .then(() => {
+        if (loaded.current === song.id) {
+          readySongId = song.id
+          // Dragged on while it loaded: land where the pointer is now.
+          if (pendingSeek?.id === song.id) {
+            if (pendingSeek.time !== position) player.seek(pendingSeek.time)
+            pendingSeek = null
+          }
+        }
         if (pendingPlay === song.id) {
           pendingPlay = null
           void startPlayback()

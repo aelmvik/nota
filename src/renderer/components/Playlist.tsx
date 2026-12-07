@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { STAGE_LABELS } from '../../shared/processing'
 import { MODE_LABELS, type Song } from '../../shared/types'
 import { effectiveMode } from '../../shared/project'
-import { playSong } from '../audio/sync'
+import { playSong, seekSong } from '../audio/sync'
 import { importViaDialog } from '../actions'
 import { attempt, player, readPref, toast, useStore, writePref } from '../state/store'
 import { Button, Icon, InlineEdit, Menu, Slider, formatTime, type MenuItem } from './ui'
@@ -176,10 +176,7 @@ function SongRow({ song, index, selected, dropSide, dragged, onDragStart }: {
           getPosition={selected ? () => player.currentTime : null}
           loop={song.loop}
           cuts={song.cuts}
-          onSeek={(t) => {
-            if (selected) player.seek(t)
-            else void attempt(() => api.update(song.id, { position: t })).then(() => api.select(song.id))
-          }}
+          onSeek={(t) => seekSong(song.id, t)}
         />
       </div>
       {/* Which mode the song plays in; it's chosen in the deck (or with 1, 2, 3). */}

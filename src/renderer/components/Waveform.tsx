@@ -586,7 +586,7 @@ export function Waveform(props: Props) {
       } else if (mode === 'loop') {
         const v = snap(t, ev)
         setDrag({ start: Math.min(start, v), end: Math.max(start, v), enabled: true })
-      } else if (mode === 'scrub' && (!compact || getPosition)) onSeek?.(snap(t, ev)) // the playlist's mini waveform scrubs once its song is selected
+      } else if (mode === 'scrub') onSeek?.(snap(t, ev))
     }
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move)
