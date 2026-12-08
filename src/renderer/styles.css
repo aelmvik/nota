@@ -1338,6 +1338,9 @@ body.is-resizing, body.is-resizing * { cursor: ns-resize !important; user-select
 .monitor-power.is-on { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .monitor-power.is-on:hover:not(:disabled) { background: var(--brand-hover); border-color: var(--brand-hover); color: var(--on-brand); }
 .monitor-power:disabled { opacity: 0.4; cursor: default; }
+/* On, but the tuner is muting the bass: an accent outline until the tuner closes */
+.monitor-power.is-held { border-color: var(--brand); color: var(--brand); }
+.monitor-power.is-held:hover:not(:disabled) { border-color: var(--brand-hover); color: var(--brand-hover); }
 
 /* Tuner inside the bass strip */
 .mix-tuner { display: flex; flex-direction: column; gap: 6px; }

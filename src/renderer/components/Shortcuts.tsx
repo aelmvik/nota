@@ -15,7 +15,7 @@ const SHORTCUTS: [string, string][] = [
   ['I  O', 'Loop start / end at the playhead'],
   ['L', 'Loop on / off'],
   ['K', 'Metronome on / off'],
-  ['M', 'Monitoring on / off'],
+  ['M', 'Monitoring on / off (closes a muting tuner)'],
   [`${shortcut('Z')}  ${shortcut('Z', true)}`, 'Undo / redo'],
   ['Backspace', 'Cut the selected part out (playback skips it)'],
   [shortcut(','), 'Settings'],

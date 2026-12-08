@@ -171,7 +171,7 @@ export function Tuner() {
       </div>
       <span className="mix-tuner-sub">
         {useSong ? `Tuning to the song · A = ${a4.toFixed(1)} Hz` : `A = ${baseA4 % 1 ? baseA4.toFixed(1) : baseA4} Hz`}
-        {mute ? ' · output muted' : ''}
+        {mute ? ' · bass muted · M to play' : ''}
       </span>
     </div>
   )

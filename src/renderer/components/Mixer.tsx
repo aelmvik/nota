@@ -116,10 +116,19 @@ function looksLikeFeedbackRisk(input?: string, output?: string) {
   return (i.includes('microphone') || i.includes('built-in')) && (o.includes('speaker') || o.includes('built-in output'))
 }
 
-/** Turn monitoring on/off; asks first when a built-in mic would feed back through speakers. */
+/**
+ * Turn monitoring on/off; asks first when a built-in mic would feed back through speakers.
+ * While the tuner mutes your bass, Monitor means "back to playing": it closes the
+ * tuner and leaves monitoring on (turning it on if it wasn't).
+ */
 export function toggleMonitoring(confirmed = false) {
-  const engine = getState().engine
+  const s = getState()
+  const engine = s.engine
   if (!engine || engine.status !== 'running') return
+  if (s.tunerOn && s.tunerMute && !confirmed) {
+    setState({ tunerOn: false })
+    if (engine.monitoring) return
+  }
   const d = engine.device ?? {}
   if (!engine.monitoring && !confirmed && (d.feedbackRisk || looksLikeFeedbackRisk(d.inputDevice, d.outputDevice))) {
     // The question is asked in the Mixer: show it, even when Monitor was pressed in the deck or with M.
@@ -167,13 +176,22 @@ export function useLevels() {
 export function MonitorButton({ compact = false }: { compact?: boolean }) {
   const monitoring = useStore((s) => s.engine?.monitoring ?? false)
   const running = useStore((s) => s.engine?.status === 'running')
+  // The tuner is muting the bass: Monitor shows it's held, and pressing it closes the tuner.
+  const tunerMutes = useStore((s) => s.tunerOn && s.tunerMute)
+  const held = monitoring && tunerMutes
   return (
     <button
       type="button"
-      className={`monitor-power${monitoring ? ' is-on' : ''}${compact ? ' is-compact' : ''}`}
-      aria-pressed={monitoring}
+      className={`monitor-power${monitoring && !held ? ' is-on' : ''}${held ? ' is-held' : ''}${compact ? ' is-compact' : ''}`}
+      aria-pressed={monitoring && !held}
       disabled={!running}
-      title={monitoring ? 'Monitoring on: you hear your bass (M)' : 'Turn monitoring on: hear your bass through its effects (M)'}
+      title={
+        tunerMutes
+          ? 'The tuner mutes your bass: press to close the tuner and play (M)'
+          : monitoring
+            ? 'Monitoring on: you hear your bass (M)'
+            : 'Turn monitoring on: hear your bass through its effects (M)'
+      }
       onClick={() => toggleMonitoring()}
     >
       <Icon name="power" size={12} />
