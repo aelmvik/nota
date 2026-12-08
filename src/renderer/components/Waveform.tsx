@@ -239,6 +239,78 @@ export function zoomAnchor(view: View, pointerFrac: number, playhead: number | n
   return (playhead - view.start) / view.span
 }
 
+/** How close to an edge (px) a drag starts to scroll a zoomed-in view */
+const EDGE_PX = 16
+
+/**
+ * Dragging near or past an edge of a zoomed-in view scrolls it that way, faster
+ * the further out the pointer is. Pixels per second; negative scrolls left.
+ */
+export function edgeScrollSpeed(x: number, width: number): number {
+  const depth = x < EDGE_PX ? EDGE_PX - x : x > width - EDGE_PX ? -(x - (width - EDGE_PX)) : 0
+  if (!depth) return 0
+  return -Math.sign(depth) * Math.min(3000, 300 + Math.abs(depth) * 25)
+}
+
+/** True while a drag on the waveform or the notes view is under way: following the playhead waits. */
+let dragsUnderWay = 0
+export const dragUnderWay = () => dragsUnderWay > 0
+
+/**
+ * Scrolls a zoomed-in timeline while a drag holds the pointer at or past one of
+ * its edges, so a loop, a scrub or a note can be taken beyond what's shown.
+ * Call move() on every pointer move and stop() when the drag ends. setView must
+ * make getView return the new view straight away; then onScroll redoes the drag
+ * at the pointer's place in it.
+ */
+export function edgeScroller(opts: {
+  el: HTMLElement
+  downX: number
+  duration: number
+  getView: () => View
+  setView: (v: View) => void
+  onScroll: (ev: PointerEvent) => void
+}) {
+  let last: PointerEvent | null = null
+  let raf = 0
+  let lastFrame = 0
+  let armed = false
+  dragsUnderWay++
+  const tick = (now: number) => {
+    raf = 0
+    const v = opts.getView()
+    if (!last || v.span >= opts.duration - 1e-3) return
+    const r = opts.el.getBoundingClientRect()
+    const speed = edgeScrollSpeed(last.clientX - r.left, r.width)
+    if (!speed) return
+    const dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 1 / 60
+    lastFrame = now
+    const start = Math.max(0, Math.min(opts.duration - v.span, v.start + ((speed * dt) / r.width) * v.span))
+    if (start !== v.start) {
+      opts.setView({ start, span: v.span })
+      opts.onScroll(last)
+    }
+    raf = requestAnimationFrame(tick)
+  }
+  return {
+    move(ev: PointerEvent) {
+      last = ev
+      // A click near an edge isn't a drag: scroll only once the pointer has really moved.
+      armed ||= Math.abs(ev.clientX - opts.downX) >= 4
+      if (armed && !raf) {
+        lastFrame = 0
+        raf = requestAnimationFrame(tick)
+      }
+    },
+    stop() {
+      cancelAnimationFrame(raf)
+      raf = 0
+      last = null
+      dragsUnderWay = Math.max(0, dragsUnderWay - 1)
+    }
+  }
+}
+
 // ---- Component ---------------------------------------------------------------------------
 
 interface Props {
@@ -462,7 +534,8 @@ export function Waveform(props: Props) {
       const L = live.current
       const pos = L.getPosition ? L.getPosition() : null
 
-      if (pos !== null && L.zoomed && L.following && L.isPlaying?.()) {
+      // Not while dragging: the drag scrolls the view itself at the edges.
+      if (pos !== null && L.zoomed && L.following && L.isPlaying?.() && !dragUnderWay()) {
         const start = followStart(L.view, pos, L.duration)
         if (start !== null) {
           setView((v) => clampView({ start, span: v.span }))
@@ -546,9 +619,11 @@ export function Waveform(props: Props) {
   useLayoutEffect(() => paintOverlay.current(), [view, size])
 
   // ---- Interaction ----
+  // The view can scroll during a drag, so a drag reads the latest one.
   const timeAt = (clientX: number) => {
     const r = wrapRef.current!.getBoundingClientRect()
-    return Math.max(0, Math.min(duration, view.start + ((clientX - r.left) / r.width) * view.span))
+    const v = live.current.view
+    return Math.max(0, Math.min(duration, v.start + ((clientX - r.left) / r.width) * v.span))
   }
   // Snapping follows Settings → Waveform; holding ⌘ (Alt off the Mac) does the opposite.
   const snap = (t: number, e: { metaKey: boolean; altKey: boolean }) =>
@@ -576,23 +651,44 @@ export function Waveform(props: Props) {
     if (mode === 'scrub') onSeek?.(snap(t0, e))
     const start = snap(t0, e)
     let moved = false
+    const apply = (ev: PointerEvent) => {
+      const t = timeAt(ev.clientX)
+      if (mode === 'handle' && loop) {
+        const val = snap(t, ev)
+        setDrag(handle === 'start' ? { ...loop, start: Math.min(val, loop.end - 0.05) } : { ...loop, end: Math.max(val, loop.start + 0.05) })
+      } else if (mode === 'loop') {
+        const val = snap(t, ev)
+        setDrag({ start: Math.min(start, val), end: Math.max(start, val), enabled: true })
+      } else if (mode === 'scrub') onSeek?.(snap(t, ev))
+    }
+    const edge = zoomable
+      ? edgeScroller({
+          el: wrapRef.current!,
+          downX: e.clientX,
+          duration,
+          getView: () => live.current.view,
+          setView: (v) => {
+            onUserScroll?.()
+            live.current.view = v
+            setView(v)
+          },
+          onScroll: apply
+        })
+      : null
 
     const move = (ev: PointerEvent) => {
-      const t = timeAt(ev.clientX)
       moved = true
-      if (mode === 'handle' && loop) {
-        const v = snap(t, ev)
-        setDrag(handle === 'start' ? { ...loop, start: Math.min(v, loop.end - 0.05) } : { ...loop, end: Math.max(v, loop.start + 0.05) })
-      } else if (mode === 'loop') {
-        const v = snap(t, ev)
-        setDrag({ start: Math.min(start, v), end: Math.max(start, v), enabled: true })
-      } else if (mode === 'scrub') onSeek?.(snap(t, ev))
+      apply(ev)
+      edge?.move(ev)
     }
     const up = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      const t = timeAt(ev.clientX)
+      window.removeEventListener('pointercancel', up)
+      edge?.stop()
       setDrag(null)
+      if (ev.type === 'pointercancel') return
+      const t = timeAt(ev.clientX)
       if (mode === 'handle' && loop && moved) {
         const v = snap(t, ev)
         onLoopChange?.(handle === 'start' ? { ...loop, start: Math.min(v, loop.end - 0.05) } : { ...loop, end: Math.max(v, loop.start + 0.05) })
@@ -606,6 +702,7 @@ export function Waveform(props: Props) {
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   // Ctrl+wheel (and trackpad pinch) zooms around the cursor; wheel pans when zoomed.

@@ -8,7 +8,7 @@ import { attempt, useStore } from '../state/store'
 import { useColorScheme } from '../theme'
 import { Button } from './ui'
 import { showNoteEditKeys } from './Shortcuts'
-import { followStart, formatPosition, snapToGrid, zoomAnchor, type View } from './Waveform'
+import { dragUnderWay, edgeScroller, followStart, formatPosition, snapToGrid, zoomAnchor, type View } from './Waveform'
 import { flipHeld, flipKey } from '../platform'
 
 // The Notes view (any mode): the separated bass transcribed into notes
@@ -336,7 +336,8 @@ export function NotesView(props: Props) {
         }
       }
       const pos = L.getPosition()
-      const turn = L.following && L.isPlaying() ? followStart(L.view, pos, L.duration) : null
+      // Not while dragging: the drag scrolls the view itself at the edges.
+      const turn = L.following && L.isPlaying() && !dragUnderWay() ? followStart(L.view, pos, L.duration) : null
       if (turn !== null) setView((v) => clampView({ start: turn, span: v.span }))
       const { start, span } = L.view
       const { center, rowH } = L.P
@@ -575,11 +576,30 @@ export function NotesView(props: Props) {
     return { start: b[lo] + Math.floor((t - b[lo]) / step) * step, step, beat }
   }
 
+  /** Scrolls the roll while a drag holds the pointer at one of its edges (see edgeScroller). */
+  const scrollAtEdges = (el: HTMLElement, downX: number, onScroll: (ev: PointerEvent) => void) =>
+    edgeScroller({
+      el,
+      downX,
+      duration,
+      getView: () => live.current.view,
+      setView: (v) => {
+        onUserScroll?.()
+        live.current.view = v
+        setView(v)
+      },
+      onScroll
+    })
+
   /** Where things are on the roll, for a pointer at (x, y) inside it. */
   const geometry = (r: DOMRect) => {
     const low = P.center - r.height / P.rowH / 2
-    const timeAt = (x: number) => Math.max(0, Math.min(duration, view.start + (x / r.width) * view.span))
-    const xOf = (t: number) => ((t - view.start) / view.span) * r.width
+    // The latest view: a drag can scroll it at the edges.
+    const timeAt = (x: number) => {
+      const v = live.current.view
+      return Math.max(0, Math.min(duration, v.start + (x / r.width) * v.span))
+    }
+    const xOf = (t: number) => ((t - live.current.view.start) / live.current.view.span) * r.width
     /** The pitch row (as shown, after a key change) */
     const rowAt = (y: number) => Math.floor(low + (r.height - y) / P.rowH)
     const hit = (x: number, y: number): { note: ShownNote; edge: boolean } | null => {
@@ -611,8 +631,14 @@ export function NotesView(props: Props) {
     const track = (move: (ev: PointerEvent, x: number, y: number) => void, done: (ev: PointerEvent) => void) => {
       gesture.current = g
       el.setPointerCapture(e.pointerId)
-      const onMove = (ev: PointerEvent) => move(ev, ev.clientX - r.left, ev.clientY - r.top)
+      const apply = (ev: PointerEvent) => move(ev, ev.clientX - r.left, ev.clientY - r.top)
+      const edge = scrollAtEdges(el, e.clientX, apply)
+      const onMove = (ev: PointerEvent) => {
+        apply(ev)
+        edge.move(ev)
+      }
       const onUp = (ev: PointerEvent) => {
+        edge.stop()
         el.removeEventListener('pointermove', onMove)
         el.removeEventListener('pointerup', onUp)
         el.removeEventListener('pointercancel', onUp)
@@ -854,7 +880,8 @@ export function NotesView(props: Props) {
           const r0 = el.getBoundingClientRect()
           const timeAt = (clientX: number) => {
             const r = el.getBoundingClientRect()
-            return Math.max(0, Math.min(duration, view.start + ((clientX - r.left) / r.width) * view.span))
+            const v = live.current.view
+            return Math.max(0, Math.min(duration, v.start + ((clientX - r.left) / r.width) * v.span))
           }
           const snap = (t: number, ev: { metaKey: boolean; altKey: boolean }) => (grid && snapPref !== flipHeld(ev) ? snapToGrid(grid.beats, t, size.w / view.span) : t)
           const xOf = (t: number) => r0.left + ((t - view.start) / view.span) * r0.width
@@ -878,15 +905,23 @@ export function NotesView(props: Props) {
             if (mode === 'loop') return { start: Math.min(start, v), end: Math.max(start, v), enabled: true }
             return null
           }
-          const move = (ev: PointerEvent) => {
-            moved = true
+          const apply = (ev: PointerEvent) => {
             if (mode === 'scrub') onSeek(snap(timeAt(ev.clientX), ev))
             else setDrag(region(ev))
           }
+          const edge = scrollAtEdges(el, e.clientX, apply)
+          const move = (ev: PointerEvent) => {
+            moved = true
+            apply(ev)
+            edge.move(ev)
+          }
           const up = (ev: PointerEvent) => {
+            edge.stop()
             el.removeEventListener('pointermove', move)
             el.removeEventListener('pointerup', up)
+            el.removeEventListener('pointercancel', up)
             setDrag(null)
+            if (ev.type === 'pointercancel') return
             if (mode !== 'scrub' && moved) {
               const l = region(ev)
               if (l && l.end - l.start > 0.04) {
@@ -897,6 +932,7 @@ export function NotesView(props: Props) {
           }
           el.addEventListener('pointermove', move)
           el.addEventListener('pointerup', up)
+          el.addEventListener('pointercancel', up)
         }}
         onPointerMove={(e) => {
           // Show the resize cursor over a loop handle, the loop cursor while Ctrl is held.
